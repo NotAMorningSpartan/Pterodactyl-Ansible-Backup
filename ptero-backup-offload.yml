@@ -43,6 +43,19 @@
 
   tasks:
     # ======================================================================
+    # Pre-flight
+    # ======================================================================
+
+    # Fail early with a clear message rather than running ssh-keyscan against
+    # an empty host and silently pinning nothing.
+    - name: Assert the UNAS host is set
+      ansible.builtin.assert:
+        that:
+          - unas_host | length > 0
+        fail_msg: "unas_host must be set, e.g. -e unas_host=192.0.2.10"
+        quiet: true
+
+    # ======================================================================
     # Packages
     # ======================================================================
 
@@ -98,6 +111,10 @@
         cmd: "ssh-keyscan -T 10 -p {{ unas_ssh_port }} {{ unas_host }}"
       register: unas_keyscan
       changed_when: false
+      # ssh-keyscan exits 0 even when the host is unreachable, emitting empty
+      # stdout. Fail loudly so we never proceed to pin zero keys and ship a
+      # config that can't verify the NAS.
+      failed_when: unas_keyscan.rc != 0 or (unas_keyscan.stdout | trim | length == 0)
 
     # ssh-keyscan already prints the first field in exactly the form
     # known_hosts expects — "host" for port 22, "[host]:port" otherwise — so
@@ -143,7 +160,7 @@
           port = {{ unas_ssh_port }}
           user = {{ unas_user }}
           key_file = {{ offload_ssh_key }}
-          known_hosts_file = /root/.ssh/known_hosts
+          known_hosts_file = {{ offload_ssh_key | dirname }}/known_hosts
           shell_type = unix
 
     # ======================================================================
