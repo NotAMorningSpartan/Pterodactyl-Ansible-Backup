@@ -1,0 +1,19 @@
+# Normalize line endings. These files ship to / run on Linux nodes, so keep
+# LF in the repo and checkout regardless of the host OS (avoids CRLF sneaking
+# in on Windows checkouts).
+* text=auto eol=lf
+
+# Explicit LF for the file types in this project.
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.sh    text eol=lf
+*.cfg   text eol=lf
+*.ini   text eol=lf
+*.md    text eol=lf
+.gitignore    text eol=lf
+.gitattributes text eol=lf
+
+# Never touch binaries.
+*.png binary
+*.jpg binary
+*.gz  binary
