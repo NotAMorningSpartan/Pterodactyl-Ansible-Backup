@@ -41,4 +41,75 @@
     offload_log: /var/log/ptero-backup-offload.log       # rclone log file
     rclone_remote_name: "unas"            # name of the rclone SFTP remote
 
-  tasks: []
+  tasks:
+    # ======================================================================
+    # Packages
+    # ======================================================================
+
+    # EPEL must go in first and as its own task: rclone lives in EPEL, so the
+    # repo has to be present (and its metadata available) before the next dnf
+    # call can resolve it.
+    - name: Ensure EPEL is installed (provides rclone on AlmaLinux 9)
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    - name: Install rclone and the SSH client tooling
+      ansible.builtin.dnf:
+        name:
+          - rclone           # the offload engine
+          - openssh-clients  # ssh-keygen / ssh-keyscan used below
+        state: present
+
+    # ======================================================================
+    # Offload keypair
+    # ======================================================================
+
+    # Derive the dir from the key path so the two never drift apart.
+    - name: Ensure the SSH directory exists
+      ansible.builtin.file:
+        path: "{{ offload_ssh_key | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # creates: makes this idempotent — ssh-keygen would otherwise refuse or
+    # prompt on a second run. Empty passphrase (-N '') because the systemd
+    # timer runs unattended; the comment identifies host + purpose for auditing
+    # on the NAS side once the key is authorized.
+    - name: Generate the dedicated ed25519 offload keypair
+      ansible.builtin.command:
+        cmd: >-
+          ssh-keygen -t ed25519 -N ''
+          -C "ptero-backup-offload@{{ inventory_hostname }}"
+          -f {{ offload_ssh_key }}
+        creates: "{{ offload_ssh_key }}"
+
+    # ======================================================================
+    # UNAS host key pinning
+    # ======================================================================
+
+    # Scan the NAS for its host key(s) rather than blindly trusting on first
+    # connect. -T bounds the wait so a down NAS fails fast; -p respects a
+    # non-standard SFTP port. Purely a read, so it never reports "changed".
+    - name: Scan the UNAS for its SSH host key(s)
+      ansible.builtin.command:
+        cmd: "ssh-keyscan -T 10 -p {{ unas_ssh_port }} {{ unas_host }}"
+      register: unas_keyscan
+      changed_when: false
+
+    # ssh-keyscan already prints the first field in exactly the form
+    # known_hosts expects — "host" for port 22, "[host]:port" otherwise — so
+    # using that field as the name keeps the non-default-port case correct with
+    # no special handling. One module call per returned key type.
+    - name: Pin the UNAS host key(s) into known_hosts
+      ansible.builtin.known_hosts:
+        name: "{{ item.split() | first }}"
+        key: "{{ item }}"
+        path: "{{ offload_ssh_key | dirname }}/known_hosts"
+        state: present
+      loop: "{{ unas_keyscan.stdout_lines }}"
+      when:
+        - item | length > 0
+        - not item.startswith('#')
