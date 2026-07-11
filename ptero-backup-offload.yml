@@ -113,3 +113,76 @@
       when:
         - item | length > 0
         - not item.startswith('#')
+
+    # ======================================================================
+    # rclone remote config
+    # ======================================================================
+
+    - name: Ensure the rclone config directory exists
+      ansible.builtin.file:
+        path: /root/.config/rclone
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # known_hosts_file pins the remote to the key we scanned earlier, so rclone
+    # verifies the NAS instead of trusting on first use. shell_type = unix tells
+    # rclone the remote is POSIX (correct path handling / faster ops).
+    - name: Deploy the rclone remote configuration
+      ansible.builtin.copy:
+        dest: /root/.config/rclone/rclone.conf
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          # Managed by Ansible — do not edit by hand.
+          [{{ rclone_remote_name }}]
+          type = sftp
+          host = {{ unas_host }}
+          port = {{ unas_ssh_port }}
+          user = {{ unas_user }}
+          key_file = {{ offload_ssh_key }}
+          known_hosts_file = /root/.ssh/known_hosts
+          shell_type = unix
+
+    # ======================================================================
+    # Offload script
+    # ======================================================================
+
+    # The prune block is rendered only when offload_retention is non-empty, so
+    # an empty retention var ships a copy-only script with no delete path at all.
+    - name: Deploy the offload script
+      ansible.builtin.copy:
+        dest: "{{ offload_script }}"
+        owner: root
+        group: root
+        mode: "0750"
+        content: |
+          #!/usr/bin/env bash
+          #
+          # Managed by Ansible — do not edit by hand.
+          # Offloads completed Pterodactyl backups from the Wings node to the
+          # UNAS over SFTP via rclone. Uses "copy" (never sync) so the NAS is an
+          # archive that outlives Panel-side backup rotation.
+          #
+          set -euo pipefail
+
+          # --min-age skips tarballs Wings is still writing; --sftp-set-modtime
+          # is disabled because many NAS SFTP backends error on post-transfer
+          # mtime setting and the archive doesn't need preserved mtimes.
+          rclone copy "{{ wings_backup_dir }}" "{{ rclone_remote_name }}:{{ unas_remote_path }}" \
+              --min-age {{ offload_min_age }} \
+              --transfers {{ offload_transfers }} \
+              --sftp-set-modtime=false \
+              --log-level INFO \
+              --log-file "{{ offload_log }}"
+          {% if offload_retention | length > 0 %}
+
+          # NAS-side retention: prune archives older than the retention window.
+          # Present only because offload_retention is set; empty disables it.
+          rclone delete "{{ rclone_remote_name }}:{{ unas_remote_path }}" \
+              --min-age {{ offload_retention }} \
+              --log-level INFO \
+              --log-file "{{ offload_log }}"
+          {% endif %}
