@@ -1,0 +1,31 @@
+# Ansible retry files
+*.retry
+
+# Vault password files
+.vault_pass
+.vault_pass.txt
+vault_pass*
+
+# Inventory containing real hosts/IPs — keep an inventory.example instead
+inventory
+inventory.ini
+inventory.yml
+hosts
+
+# Generated / local rclone credentials and keys (never commit private keys)
+*.pem
+*.key
+id_ed25519*
+rclone.conf
+
+# Ansible fact cache / local artifacts
+*.log
+fact_cache/
+
+# Editor / OS cruft
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
