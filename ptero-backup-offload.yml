@@ -186,3 +186,121 @@
               --log-level INFO \
               --log-file "{{ offload_log }}"
           {% endif %}
+
+    # ======================================================================
+    # systemd service + timer
+    # ======================================================================
+
+    # oneshot (not a long-running daemon) triggered by the timer below.
+    # network-online is required before an SFTP push. Nice + idle I/O class
+    # keep the sync from stealing disk bandwidth from the game servers.
+    - name: Deploy the offload systemd service unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ptero-backup-offload.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible — do not edit by hand.
+          [Unit]
+          Description=Offload completed Pterodactyl backups to the UNAS
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart={{ offload_script }}
+          Nice=10
+          IOSchedulingClass=idle
+      notify: Reload systemd
+
+    # Persistent=true catches up a run the node was powered off for;
+    # RandomizedDelaySec spreads load so many nodes don't all hit the NAS at
+    # the same instant.
+    - name: Deploy the offload systemd timer unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ptero-backup-offload.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible — do not edit by hand.
+          [Unit]
+          Description=Schedule offload of Pterodactyl backups to the UNAS
+
+          [Timer]
+          OnCalendar={{ offload_timer_schedule }}
+          Persistent=true
+          RandomizedDelaySec=2m
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd
+
+    # Reload the daemon now, before we try to enable/start the timer, so
+    # systemd is aware of the units just written.
+    - name: Reload systemd before enabling the timer
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start the offload timer
+      ansible.builtin.systemd:
+        name: ptero-backup-offload.timer
+        enabled: true
+        state: started
+
+    # ======================================================================
+    # logrotate
+    # ======================================================================
+
+    - name: Deploy the logrotate policy for the offload log
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/ptero-backup-offload
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible — do not edit by hand.
+          {{ offload_log }} {
+              weekly
+              rotate 8
+              compress
+              missingok
+              notifempty
+          }
+
+    # ======================================================================
+    # Operator hand-off
+    # ======================================================================
+
+    # Authorizing the key on the UNAS is a manual step, so surface everything
+    # the operator needs to finish and verify the setup.
+    - name: Read the generated offload public key
+      ansible.builtin.slurp:
+        src: "{{ offload_ssh_key }}.pub"
+      register: offload_pubkey
+
+    - name: Show the public key and operator next steps
+      ansible.builtin.debug:
+        msg: |
+          ================================================================
+          Offload is configured on this node, but ONE MANUAL step remains.
+
+          1. Add this public key to {{ unas_user }}@{{ unas_host }}'s
+             authorized_keys on the UNAS:
+
+               {{ offload_pubkey.content | b64decode | trim }}
+
+          2. Then verify from this node:
+               rclone lsd {{ rclone_remote_name }}:{{ unas_remote_path }}
+               systemctl start ptero-backup-offload.service
+               systemctl status ptero-backup-offload.service
+               journalctl -u ptero-backup-offload.service
+
+          The timer ({{ offload_timer_schedule }}) is already enabled and
+          will run the offload automatically once the key is authorized.
+          ================================================================
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
