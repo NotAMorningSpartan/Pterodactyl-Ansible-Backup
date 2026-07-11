@@ -1,0 +1,44 @@
+---
+# ============================================================================
+# ptero-backup-offload.yml
+# ----------------------------------------------------------------------------
+# Configures an AlmaLinux 9 Pterodactyl Wings node to offload completed backups
+# from the local Wings backup directory to a UNAS over SFTP using rclone, driven
+# by a systemd timer. rclone "copy" is used (never sync) so the NAS acts as an
+# archive that survives Panel-side backup rotation. The playbook is a single,
+# self-contained file (no roles, no templates dir, ansible-core builtins only)
+# and is idempotent / safe to re-run. Because the SFTP key must be authorized on
+# the NAS by hand, the run finishes by printing the generated public key.
+#
+# Example:
+#   ansible-playbook -i inventory ptero-backup-offload.yml \
+#       -e unas_host=192.0.2.10 --become
+# ============================================================================
+
+- name: Configure Pterodactyl backup offload to UNAS via rclone
+  hosts: all
+  become: true
+
+  vars:
+    # --- UNAS connection ----------------------------------------------------
+    unas_host: ""                         # SFTP host of the UNAS (set per-run)
+    unas_ssh_port: 22                     # SFTP/SSH port on the UNAS
+    unas_user: pterobackup                # dedicated SFTP user on the UNAS
+    unas_remote_path: ptero-backups       # dest dir, relative to SFTP user root
+
+    # --- Source -------------------------------------------------------------
+    wings_backup_dir: /var/lib/pterodactyl/backups  # Wings-written backups
+
+    # --- Behavior -----------------------------------------------------------
+    offload_min_age: "5m"                 # skip tarballs Wings is still writing
+    offload_transfers: 2                  # parallel rclone file transfers
+    offload_retention: "90d"              # NAS-side prune age; "" disables it
+    offload_timer_schedule: "*:0/30"      # systemd OnCalendar: every 30 minutes
+
+    # --- Paths on the node --------------------------------------------------
+    offload_ssh_key: /root/.ssh/unas_backup_ed25519      # dedicated ed25519 key
+    offload_script: /usr/local/bin/ptero-backup-offload.sh  # offload wrapper
+    offload_log: /var/log/ptero-backup-offload.log       # rclone log file
+    rclone_remote_name: "unas"            # name of the rclone SFTP remote
+
+  tasks: []
