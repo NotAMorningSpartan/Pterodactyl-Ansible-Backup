@@ -23,6 +23,13 @@ timer.
 - **rclone SFTP remote** named `unas`, authenticated with a dedicated ed25519
   key. The host key is pinned via `known_hosts_file` — no blind trust of the
   server's key.
+- **SFTP auth as `root` on UNAS Pro.** UniFi OS restricts sshd to
+  `AllowGroups root`, so a dedicated low-privilege SFTP user cannot log in; the
+  offload authenticates as `root`, with the key pinned to the Wings node via
+  `from="<wings-ip>"` in the NAS's `authorized_keys`. A low-privilege user is
+  preferred on a general Linux NAS but isn't possible on UNAS Pro. To appear in
+  the UniFi Drive UI the destination must be an absolute path into a share's
+  `.data` subdir.
 - **`rclone copy`** (never `sync`, never delete on the destination) so the NAS is
   an archive that survives Panel-side backup rotation.
 - **`--min-age 5m`** on the copy to skip tarballs that Wings is still writing.

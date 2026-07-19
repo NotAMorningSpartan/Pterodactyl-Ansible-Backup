@@ -23,8 +23,17 @@
     # --- UNAS connection ----------------------------------------------------
     unas_host: ""                         # SFTP host of the UNAS (set per-run)
     unas_ssh_port: 22                     # SFTP/SSH port on the UNAS
-    unas_user: pterobackup                # dedicated SFTP user on the UNAS
-    unas_remote_path: ptero-backups       # dest dir, relative to SFTP user root
+    # UNAS Pro (UniFi OS) locks sshd to "AllowGroups root", so a dedicated
+    # non-root SFTP user cannot log in — authenticate as root there (pin the
+    # key with from="<wings-ip>"). On a general Linux NAS, prefer a dedicated
+    # low-privilege user instead.
+    unas_user: root
+    # Destination dir. On a general NAS this is relative to the SFTP user's
+    # home. On UNAS Pro use an ABSOLUTE path into a share's .data subdir so the
+    # files show in the UniFi Drive UI, e.g.
+    #   /volume/<pool-uuid>/.srv/.unifi-drive/<Share>/.data/ptero-backups
+    # (see README → "UNAS Pro" for how to find <pool-uuid>).
+    unas_remote_path: ptero-backups
 
     # --- Source -------------------------------------------------------------
     wings_backup_dir: /var/lib/pterodactyl/backups  # Wings-written backups
