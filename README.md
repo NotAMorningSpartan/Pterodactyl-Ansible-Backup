@@ -255,6 +255,49 @@ A single run configures the following on the Wings node, in order:
    stampede the NAS at the same instant.
 6. **A logrotate policy** for the rclone log — weekly, eight rotations, compressed.
 
+## UNAS Pro (UniFi OS)
+
+The Usage steps above assume a general Linux NAS. A **Ubiquiti UNAS Pro** runs
+UniFi OS, which is more restrictive, and it is the environment this project was
+built and tested against. The differences matter:
+
+- **You must authenticate as `root`.** UniFi OS locks sshd to
+  `AllowGroups root` (verify with `sudo sshd -T | grep -i allowgroups`), so a
+  dedicated `useradd` user — as in Usage step **a** — simply cannot log in and
+  you'll get `unable to authenticate, attempted methods [none publickey]` no
+  matter how correct the key is. Skip step **a** and set `unas_user: root`.
+  Custom users and manual sshd edits also tend not to survive firmware updates,
+  so fighting this isn't worth it.
+
+- **Add the key to root, pinned to the Wings node.** `/root/.ssh` may not exist
+  yet on the NAS:
+  ```bash
+  mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  echo 'from="<wings-ip>" ssh-ed25519 AAAA... ptero-backup-offload@<node>' \
+      >> /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+  ```
+  The `from="<wings-ip>"` restriction limits this root key to connections from
+  the Wings node only. If the UNAS UI exposes an SSH-keys field, add it there
+  too so it persists across firmware updates.
+
+- **Write into a share's `.data` so backups show in the UI.** UniFi Drive stores
+  each share's real files under
+  `/volume/<pool-uuid>/.srv/.unifi-drive/<Share>/.data/`. Point
+  `unas_remote_path` at a subfolder there — for example a `ptero-backups` folder
+  inside the `Backups` share:
+  ```yaml
+  unas_remote_path: /volume/<pool-uuid>/.srv/.unifi-drive/Backups/.data/ptero-backups
+  ```
+  Files written here appear in the UniFi Drive UI. Writing *outside* `.data`
+  (e.g. straight into the share directory) puts files where the Drive indexer
+  won't show them and may clean them up — avoid that. Find `<pool-uuid>` with:
+  ```bash
+  df -h | grep -vE 'tmpfs|overlay|devtmpfs'    # the big /volume/<uuid> mount
+  ```
+  Do **not** use a path under `root`'s home (`/root/...`); that's the small,
+  possibly non-persistent system partition, not the data pool.
+
 ## Troubleshooting
 
 **Host key changed / "REMOTE HOST IDENTIFICATION HAS CHANGED".**
@@ -264,15 +307,18 @@ keys), this is expected — re-run the playbook to re-scan and re-pin the new ke
 If you did **not** change anything on the NAS, treat it as suspicious (possible
 man-in-the-middle) and investigate before clearing the old key.
 
-**Permission denied (SFTP).**
-Almost always the key authorization or destination permissions. Check, in order:
-the exact public key from step **d** is present in the UNAS user's
-`authorized_keys`; that file is mode `600` and its `.ssh` directory is `700` and
-owned by the SFTP user; and the user can actually write to `unas_remote_path`.
-Test the raw path quickly with:
+**Permission denied / `unable to authenticate, attempted methods [none publickey]`.**
+First rule out that the **user is allowed to log in at all** — on UNAS Pro,
+sshd's `AllowGroups root` rejects any non-root user before the key is even
+considered (see [UNAS Pro](#unas-pro-unifi-os)); the fix there is
+`unas_user: root`. Otherwise it's key authorization or destination permissions.
+Check, in order: the exact public key from step **d** is present in the SFTP
+user's `authorized_keys` on **one line** (paste-wrapping breaks it); that file is
+mode `600` and its `.ssh` directory is `700` and owned by that user; and the user
+can actually write to `unas_remote_path`. Test the raw path quickly with:
 
 ```bash
-rclone lsd unas:ptero-backups
+rclone lsd unas:<unas_remote_path>
 ```
 
 **EPEL unavailable (air-gapped or internal mirror).**
